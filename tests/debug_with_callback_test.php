@@ -1,5 +1,5 @@
 <?php
-require_once __DIR__ . '/../Debug.php';
+require_once __DIR__ . '/../src/Debug.php';
 use PHPUnit\Framework\TestCase;
 use simplehtmldom\Debug;
 
