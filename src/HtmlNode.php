@@ -377,7 +377,7 @@ class HtmlNode
 
 		if (isset($this->_[self::HDOM_INFO_INNER_SET])) {
 			// The children are no longer rendered: their text is not part of it.
-			return trim($ret);
+			return $trim ? trim($ret) : $ret;
 		}
 
 		// TODO: Remove BR_TEXT customization.

@@ -122,6 +122,52 @@ class innertext_override_test extends TestCase {
 		$this->assertEquals('<div><script>var a = "<b>";</script></div>', $this->dom->save());
 	}
 
+	public function test_assigned_empty_string_empties_the_element()
+	{
+		$this->dom->load('<div><p>Hello <b>x</b> end</p></div>');
+
+		$this->dom->find('p', 0)->innertext = '';
+
+		$this->assertEquals('<div><p></p></div>', $this->dom->save());
+	}
+
+	public function test_assignment_on_br_renders_nothing()
+	{
+		$this->dom->load('<p>a<br>b</p>');
+
+		$this->dom->find('br', 0)->innertext = 'x';
+
+		$this->assertEquals('<p>a<br>b</p>', $this->dom->save());
+	}
+
+	/**
+	 * Known gap, not a goal: plaintext returns the assigned value as is, tags
+	 * and entities included.
+	 */
+	public function test_plaintext_keeps_markup_of_the_assigned_value_known_gap()
+	{
+		$this->dom->load('<p>Hello</p>');
+
+		$this->dom->find('p', 0)->innertext = 'A <b>B</b> &amp; C';
+
+		$this->assertEquals('A <b>B</b> &amp; C', $this->dom->find('p', 0)->plaintext);
+	}
+
+	/**
+	 * Known gap, not a goal: the getter returns the leading text decoded while
+	 * the setter takes HTML, so appending (->innertext .= ...) turns escaped
+	 * leading text into markup. Same root cause as text being stored decoded
+	 * on load. Pinned here so that the fix flips this test.
+	 */
+	public function test_append_decodes_leading_text_known_gap()
+	{
+		$this->dom->load('<div>a &lt;s&gt;<b>y</b></div>');
+
+		$this->dom->find('div', 0)->innertext .= '<i>z</i>';
+
+		$this->assertEquals('<div>a <s><b>y</b><i>z</i></div>', $this->dom->save());
+	}
+
 	/**
 	 * Known gap, not a goal: leading text is entity-decoded on load and
 	 * re-encoded with htmlentities on save, so non-ASCII characters come back
