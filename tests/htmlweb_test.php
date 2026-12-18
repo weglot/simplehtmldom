@@ -1,5 +1,5 @@
 <?php
-require_once __DIR__ . '/../HtmlWeb.php';
+require_once __DIR__ . '/../src/HtmlWeb.php';
 use simplehtmldom\HtmlWeb;
 use PHPUnit\Framework\TestCase;
 

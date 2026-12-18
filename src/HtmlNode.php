@@ -45,6 +45,9 @@ class HtmlNode
 	const HDOM_INFO_INNER = 5;
 	const HDOM_INFO_OUTER = 6;
 	const HDOM_INFO_ENDSPACE = 7;
+	// Value assigned to an element through ->innertext. Kept apart from
+	// HDOM_INFO_INNER, which holds the parsed leading text of the element.
+	const HDOM_INFO_INNER_SET = 8;
 
 	public $nodetype = self::HDOM_TYPE_TEXT;
 	public $tag = 'text';
@@ -201,6 +204,10 @@ class HtmlNode
 			$string .= ' NULL ';
 		}
 
+		if (isset($this->_[self::HDOM_INFO_INNER_SET])) {
+			$string .= " HDOM_INFO_INNER_SET: '" . $this->_[self::HDOM_INFO_INNER_SET] . "'";
+		}
+
 		$string .= ' children: ' . count($this->children);
 		$string .= ' nodes: ' . count($this->nodes);
 		$string .= "\n";
@@ -246,17 +253,18 @@ class HtmlNode
 
 	function innertext()
 	{
+		if (isset($this->_[self::HDOM_INFO_INNER_SET])) {
+			return $this->convert_text($this->_[self::HDOM_INFO_INNER_SET]);
+		}
+
 		if (isset($this->_[self::HDOM_INFO_INNER])) {
-			// If HDOM_INFO_INNER is set, return it directly without traversing child nodes
-			// This prevents duplication when Weglot or other tools set translated content
-			return $this->convert_text($this->_[self::HDOM_INFO_INNER]);
+			$ret = $this->_[self::HDOM_INFO_INNER];
+		} elseif (isset($this->_[self::HDOM_INFO_TEXT])) {
+			$ret = $this->_[self::HDOM_INFO_TEXT];
+		} else {
+			$ret = '';
 		}
 
-		if (isset($this->_[self::HDOM_INFO_TEXT])) {
-			return $this->convert_text($this->_[self::HDOM_INFO_TEXT]);
-		}
-
-		$ret = '';
 		foreach ($this->nodes as $n) {
 			$ret .= $n->outertext();
 		}
@@ -289,12 +297,26 @@ class HtmlNode
 			$ret = $this->makeup();
 		}
 
-		// Render inner text: use HDOM_INFO_INNER if set, otherwise traverse child nodes
-		if (isset($this->_[self::HDOM_INFO_INNER]) && $this->tag !== HtmlElement::BR) {
-			// Don't apply htmlentities to HDOM_INFO_INNER as it may contain valid HTML tags
-			// that should not be escaped (e.g., translated content with <br>, <a> tags)
-			$ret .= $this->_[self::HDOM_INFO_INNER];
+		if (isset($this->_[self::HDOM_INFO_INNER_SET])) {
+			// The assigned value replaces the whole content: the children stay
+			// in the tree for find(), but are not rendered twice.
+			if ($this->tag !== HtmlElement::BR) {
+				$ret .= $this->_[self::HDOM_INFO_INNER_SET];
+			}
 		} else {
+			if (isset($this->_[self::HDOM_INFO_INNER]) && $this->tag !== HtmlElement::BR) {
+				if (HtmlElement::isRawTextElement($this->tag)){
+					$ret .= $this->_[self::HDOM_INFO_INNER];
+				} else {
+					if ($this->dom && $this->dom->targetCharset) {
+						$charset = $this->dom->targetCharset;
+					} else {
+						$charset = WG_DEFAULT_TARGET_CHARSET;
+					}
+					$ret .= htmlentities($this->_[self::HDOM_INFO_INNER], ENT_QUOTES | ENT_SUBSTITUTE, $charset);
+				}
+			}
+
 			if ($this->nodes) {
 				foreach ($this->nodes as $n) {
 					$ret .= $n->outertext();
@@ -316,10 +338,10 @@ class HtmlNode
 	protected function is_block_element($node)
 	{
 		return HtmlElement::isPalpableContent($node->tag) &&
-		       !HtmlElement::isMetadataContent($node->tag) &&
-		       !HtmlElement::isPhrasingContent($node->tag) &&
-		       !HtmlElement::isEmbeddedContent($node->tag) &&
-		       !HtmlElement::isInteractiveContent($node->tag);
+			!HtmlElement::isMetadataContent($node->tag) &&
+			!HtmlElement::isPhrasingContent($node->tag) &&
+			!HtmlElement::isEmbeddedContent($node->tag) &&
+			!HtmlElement::isInteractiveContent($node->tag);
 	}
 
 	function text($trim = true)
@@ -338,7 +360,9 @@ class HtmlNode
 				$ret = $this->_[self::HDOM_INFO_TEXT];
 				break;
 			default:
-				if (isset($this->_[self::HDOM_INFO_INNER])) {
+				if (isset($this->_[self::HDOM_INFO_INNER_SET])) {
+					$ret = $this->_[self::HDOM_INFO_INNER_SET];
+				} elseif (isset($this->_[self::HDOM_INFO_INNER])) {
 					$ret = $this->_[self::HDOM_INFO_INNER];
 				}
 				break;
@@ -350,6 +374,11 @@ class HtmlNode
 		// Reduce whitespace at start/end to a single (or none) space
 		$ret = preg_replace('/[ \t\n\r\0\x0B\xC2\xA0]+$/u', $trim ? '' : ' ', $ret);
 		$ret = preg_replace('/^[ \t\n\r\0\x0B\xC2\xA0]+/u', $trim ? '' : ' ', $ret);
+
+		if (isset($this->_[self::HDOM_INFO_INNER_SET])) {
+			// The children are no longer rendered: their text is not part of it.
+			return $trim ? trim($ret) : $ret;
+		}
 
 		// TODO: Remove BR_TEXT customization.
 		//		 It has no practical use and only makes the code harder to read.
@@ -399,8 +428,8 @@ class HtmlNode
 			}
 
 			if (substr($ret, -1) === "\n" ||
-			    substr($ret, -1) === ' ' ||
-			    substr($ret, -strlen($br_text)) === $br_text){
+				substr($ret, -1) === ' ' ||
+				substr($ret, -strlen($br_text)) === $br_text){
 				$ret .= ltrim($text);
 				continue;
 			}
@@ -475,12 +504,12 @@ class HtmlNode
 				}
 
 				$ret .= $key
-				        . (isset($this->_[self::HDOM_INFO_SPACE][$key]) ? $this->_[self::HDOM_INFO_SPACE][$key][1] : '')
-				        . '='
-				        . (isset($this->_[self::HDOM_INFO_SPACE][$key]) ? $this->_[self::HDOM_INFO_SPACE][$key][2] : '')
-				        . $quote
-				        . htmlentities($val, ENT_COMPAT, $this->dom->target_charset)
-				        . $quote;
+				. (isset($this->_[self::HDOM_INFO_SPACE][$key]) ? $this->_[self::HDOM_INFO_SPACE][$key][1] : '')
+				. '='
+				. (isset($this->_[self::HDOM_INFO_SPACE][$key]) ? $this->_[self::HDOM_INFO_SPACE][$key][2] : '')
+				. $quote
+				. htmlentities($val, ENT_COMPAT, $this->dom->target_charset)
+				. $quote;
 			}
 		}
 
@@ -584,16 +613,16 @@ class HtmlNode
 		} elseif ($parent_cmd === '>') { // Child Combinator
 			$nodes = $this->children;
 		} elseif ($parent_cmd === '+'
-		          && $this->parent
-		          && in_array($this, $this->parent->children)) { // Next-Sibling Combinator
-			$index = array_search($this, $this->parent->children, true) + 1;
-			if ($index < count($this->parent->children))
-				$nodes[] = $this->parent->children[$index];
+			&& $this->parent
+			&& in_array($this, $this->parent->children)) { // Next-Sibling Combinator
+				$index = array_search($this, $this->parent->children, true) + 1;
+				if ($index < count($this->parent->children))
+					$nodes[] = $this->parent->children[$index];
 		} elseif ($parent_cmd === '~'
-		          && $this->parent
-		          && in_array($this, $this->parent->children)) { // Subsequent Sibling Combinator
-			$index = array_search($this, $this->parent->children, true);
-			$nodes = array_slice($this->parent->children, $index);
+			&& $this->parent
+			&& in_array($this, $this->parent->children)) { // Subsequent Sibling Combinator
+				$index = array_search($this, $this->parent->children, true);
+				$nodes = array_slice($this->parent->children, $index);
 		}
 
 		// Go through each element starting at this element until the end tag
@@ -697,95 +726,95 @@ class HtmlNode
 
 			// Check attributes
 			if ($pass
-			    && $attributes !== ''
-			    && is_array($attributes)
-			    && !empty($attributes)) {
-				foreach($attributes as $a) {
-					list (
-						$att_name,
-						$att_expr,
-						$att_val,
-						$att_inv,
-						$att_case_sensitivity
-						) = $a;
-
-					// Handle indexing attributes (i.e. "[2]")
-					/**
-					 * Note: This is not supported by the CSS Standard but adds
-					 * the ability to select items compatible to XPath (i.e.
-					 * the 3rd element within it's parent).
-					 *
-					 * Note: This doesn't conflict with the CSS Standard which
-					 * doesn't work on numeric attributes anyway.
-					 */
-					if (is_numeric($att_name)
-					    && $att_expr === ''
-					    && $att_val === '') {
-						$count = 0;
-
-						// Find index of current element in parent
-						foreach ($node->parent->children as $c) {
-							if ($c->tag === $node->tag) ++$count;
-							if ($c === $node) break;
-						}
-
-						// If this is the correct node, continue with next
-						// attribute
-						if ($count === (int)$att_name) continue;
-					}
-
-					// Check attribute availability
-					if ($att_inv) { // Attribute should NOT be set
-						if (isset($node->attr[$att_name])) {
-							$pass = false;
-							break;
-						}
-					} else { // Attribute should be set
-						// todo: "plaintext" is not a valid CSS selector!
-						if ($att_name !== 'plaintext'
-						    && !isset($node->attr[$att_name])) {
-							$pass = false;
-							break;
-						}
-					}
-
-					// Continue with next attribute if expression isn't defined
-					if ($att_expr === '') continue;
-
-					// If they have told us that this is a "plaintext"
-					// search then we want the plaintext of the node - right?
-					// todo "plaintext" is not a valid CSS selector!
-					if ($att_name === 'plaintext') {
-						$nodeKeyValue = $node->text();
-					} else {
-						$nodeKeyValue = $node->attr[$att_name];
-					}
-
-					// If lowercase is set, do a case-insensitive test of
-					// the value of the selector.
-					if ($lowercase) {
-						$check = $this->match(
-							$att_expr,
-							strtolower($att_val),
-							strtolower($nodeKeyValue),
-							$att_case_sensitivity
-						);
-					} else {
-						$check = $this->match(
+				&& $attributes !== ''
+				&& is_array($attributes)
+				&& !empty($attributes)) {
+					foreach($attributes as $a) {
+						list (
+							$att_name,
 							$att_expr,
 							$att_val,
-							$nodeKeyValue,
+							$att_inv,
 							$att_case_sensitivity
-						);
-					}
+						) = $a;
 
-					$check = $ps_element === 'not' ? !$check : $check;
+						// Handle indexing attributes (i.e. "[2]")
+						/**
+						 * Note: This is not supported by the CSS Standard but adds
+						 * the ability to select items compatible to XPath (i.e.
+						 * the 3rd element within it's parent).
+						 *
+						 * Note: This doesn't conflict with the CSS Standard which
+						 * doesn't work on numeric attributes anyway.
+						 */
+						if (is_numeric($att_name)
+							&& $att_expr === ''
+							&& $att_val === '') {
+								$count = 0;
 
-					if (!$check) {
-						$pass = false;
-						break;
+								// Find index of current element in parent
+								foreach ($node->parent->children as $c) {
+									if ($c->tag === $node->tag) ++$count;
+									if ($c === $node) break;
+								}
+
+								// If this is the correct node, continue with next
+								// attribute
+								if ($count === (int)$att_name) continue;
+						}
+
+						// Check attribute availability
+						if ($att_inv) { // Attribute should NOT be set
+							if (isset($node->attr[$att_name])) {
+								$pass = false;
+								break;
+							}
+						} else { // Attribute should be set
+							// todo: "plaintext" is not a valid CSS selector!
+							if ($att_name !== 'plaintext'
+								&& !isset($node->attr[$att_name])) {
+									$pass = false;
+									break;
+							}
+						}
+
+						// Continue with next attribute if expression isn't defined
+						if ($att_expr === '') continue;
+
+						// If they have told us that this is a "plaintext"
+						// search then we want the plaintext of the node - right?
+						// todo "plaintext" is not a valid CSS selector!
+						if ($att_name === 'plaintext') {
+							$nodeKeyValue = $node->text();
+						} else {
+							$nodeKeyValue = $node->attr[$att_name];
+						}
+
+						// If lowercase is set, do a case-insensitive test of
+						// the value of the selector.
+						if ($lowercase) {
+							$check = $this->match(
+								$att_expr,
+								strtolower($att_val),
+								strtolower($nodeKeyValue),
+								$att_case_sensitivity
+							);
+						} else {
+							$check = $this->match(
+								$att_expr,
+								$att_val,
+								$nodeKeyValue,
+								$att_case_sensitivity
+							);
+						}
+
+						$check = $ps_element === 'not' ? !$check : $check;
+
+						if (!$check) {
+							$pass = false;
+							break;
+						}
 					}
-				}
 			}
 
 			// Found a match. Add to list and clear node
@@ -1013,6 +1042,16 @@ class HtmlNode
 				$this->_[self::HDOM_INFO_OUTER] = $value;
 				break;
 			case 'innertext':
+				if ($this->nodetype === self::HDOM_TYPE_TEXT) {
+					$this->_[self::HDOM_INFO_TEXT] = $value;
+					break;
+				}
+
+				if ($this->nodetype === self::HDOM_TYPE_ELEMENT) {
+					$this->_[self::HDOM_INFO_INNER_SET] = $value;
+					break;
+				}
+
 				if (isset($this->_[self::HDOM_INFO_TEXT])) {
 					$this->_[self::HDOM_INFO_TEXT] = '';
 				}
@@ -1051,9 +1090,9 @@ class HtmlNode
 		}
 
 		if ($sourceCharset !== '' &&
-		    $targetCharset !== '' &&
-		    $sourceCharset !== $targetCharset &&
-		    !($targetCharset === 'UTF-8' &&  self::is_utf8($text))) {
+			$targetCharset !== '' &&
+			$sourceCharset !== $targetCharset &&
+			!($targetCharset === 'UTF-8' &&  self::is_utf8($text))) {
 			$converted_text = iconv($sourceCharset, $targetCharset, $text);
 		}
 
@@ -1285,7 +1324,7 @@ class HtmlNode
 		}
 		return false;
 	}
-
+	
 	function removeAttribute($name)
 	{
 		unset($this->$name);
