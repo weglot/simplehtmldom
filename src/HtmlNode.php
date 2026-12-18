@@ -45,6 +45,9 @@ class HtmlNode
 	const HDOM_INFO_INNER = 5;
 	const HDOM_INFO_OUTER = 6;
 	const HDOM_INFO_ENDSPACE = 7;
+	// Value assigned to an element through ->innertext. Kept apart from
+	// HDOM_INFO_INNER, which holds the parsed leading text of the element.
+	const HDOM_INFO_INNER_SET = 8;
 
 	public $nodetype = self::HDOM_TYPE_TEXT;
 	public $tag = 'text';
@@ -201,6 +204,10 @@ class HtmlNode
 			$string .= ' NULL ';
 		}
 
+		if (isset($this->_[self::HDOM_INFO_INNER_SET])) {
+			$string .= " HDOM_INFO_INNER_SET: '" . $this->_[self::HDOM_INFO_INNER_SET] . "'";
+		}
+
 		$string .= ' children: ' . count($this->children);
 		$string .= ' nodes: ' . count($this->nodes);
 		$string .= "\n";
@@ -246,6 +253,10 @@ class HtmlNode
 
 	function innertext()
 	{
+		if (isset($this->_[self::HDOM_INFO_INNER_SET])) {
+			return $this->convert_text($this->_[self::HDOM_INFO_INNER_SET]);
+		}
+
 		if (isset($this->_[self::HDOM_INFO_INNER])) {
 			$ret = $this->_[self::HDOM_INFO_INNER];
 		} elseif (isset($this->_[self::HDOM_INFO_TEXT])) {
@@ -286,22 +297,30 @@ class HtmlNode
 			$ret = $this->makeup();
 		}
 
-		if (isset($this->_[self::HDOM_INFO_INNER]) && $this->tag !== HtmlElement::BR) {
-			if (HtmlElement::isRawTextElement($this->tag)){
-				$ret .= $this->_[self::HDOM_INFO_INNER];
-			} else {
-				if ($this->dom && $this->dom->targetCharset) {
-					$charset = $this->dom->targetCharset;
-				} else {
-					$charset = WG_DEFAULT_TARGET_CHARSET;
-				}
-				$ret .= htmlentities($this->_[self::HDOM_INFO_INNER], ENT_QUOTES | ENT_SUBSTITUTE, $charset);
+		if (isset($this->_[self::HDOM_INFO_INNER_SET])) {
+			// The assigned value replaces the whole content: the children stay
+			// in the tree for find(), but are not rendered twice.
+			if ($this->tag !== HtmlElement::BR) {
+				$ret .= $this->_[self::HDOM_INFO_INNER_SET];
 			}
-		}
+		} else {
+			if (isset($this->_[self::HDOM_INFO_INNER]) && $this->tag !== HtmlElement::BR) {
+				if (HtmlElement::isRawTextElement($this->tag)){
+					$ret .= $this->_[self::HDOM_INFO_INNER];
+				} else {
+					if ($this->dom && $this->dom->targetCharset) {
+						$charset = $this->dom->targetCharset;
+					} else {
+						$charset = WG_DEFAULT_TARGET_CHARSET;
+					}
+					$ret .= htmlentities($this->_[self::HDOM_INFO_INNER], ENT_QUOTES | ENT_SUBSTITUTE, $charset);
+				}
+			}
 
-		if ($this->nodes) {
-			foreach ($this->nodes as $n) {
-				$ret .= $n->outertext();
+			if ($this->nodes) {
+				foreach ($this->nodes as $n) {
+					$ret .= $n->outertext();
+				}
 			}
 		}
 
@@ -341,7 +360,9 @@ class HtmlNode
 				$ret = $this->_[self::HDOM_INFO_TEXT];
 				break;
 			default:
-				if (isset($this->_[self::HDOM_INFO_INNER])) {
+				if (isset($this->_[self::HDOM_INFO_INNER_SET])) {
+					$ret = $this->_[self::HDOM_INFO_INNER_SET];
+				} elseif (isset($this->_[self::HDOM_INFO_INNER])) {
 					$ret = $this->_[self::HDOM_INFO_INNER];
 				}
 				break;
@@ -353,6 +374,11 @@ class HtmlNode
 		// Reduce whitespace at start/end to a single (or none) space
 		$ret = preg_replace('/[ \t\n\r\0\x0B\xC2\xA0]+$/u', $trim ? '' : ' ', $ret);
 		$ret = preg_replace('/^[ \t\n\r\0\x0B\xC2\xA0]+/u', $trim ? '' : ' ', $ret);
+
+		if (isset($this->_[self::HDOM_INFO_INNER_SET])) {
+			// The children are no longer rendered: their text is not part of it.
+			return trim($ret);
+		}
 
 		// TODO: Remove BR_TEXT customization.
 		//		 It has no practical use and only makes the code harder to read.
@@ -1016,6 +1042,16 @@ class HtmlNode
 				$this->_[self::HDOM_INFO_OUTER] = $value;
 				break;
 			case 'innertext':
+				if ($this->nodetype === self::HDOM_TYPE_TEXT) {
+					$this->_[self::HDOM_INFO_TEXT] = $value;
+					break;
+				}
+
+				if ($this->nodetype === self::HDOM_TYPE_ELEMENT) {
+					$this->_[self::HDOM_INFO_INNER_SET] = $value;
+					break;
+				}
+
 				if (isset($this->_[self::HDOM_INFO_TEXT])) {
 					$this->_[self::HDOM_INFO_TEXT] = '';
 				}
